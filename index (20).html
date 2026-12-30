@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MR.Kambur — Son Tahliye</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#f4f1e8;font-family:system-ui,Segoe UI,Arial,sans-serif}#game{display:block;width:100vw;height:100vh;touch-action:none}#hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:10px;pointer-events:none;text-shadow:0 2px 4px #000;font-weight:700}#help{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);max-width:calc(100vw - 24px);padding:8px 12px;border:1px solid #ffffff30;border-radius:10px;background:#0b111bd9;text-align:center;font-size:13px;line-height:1.4}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#07101acc;padding:20px;text-align:center}#panel{max-width:560px;padding:26px;border:1px solid #ffffff35;border-radius:18px;background:#101a24f2;box-shadow:0 18px 60px #0009}h1{margin:0 0 10px;font-size:clamp(28px,6vw,44px)}p{line-height:1.55;color:#d7e0e6}button{border:0;border-radius:10px;background:#d49b42;color:#17130d;font-weight:800;font-size:16px;padding:12px 24px;cursor:pointer}button:hover{filter:brightness(1.08)}.muted{font-size:12px;color:#aab8c1}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><span id="objective">Görev: Tahliye noktasına ulaş</span><span id="status">Yakalanma: 0 / 3</span></div>
+<div id="help">WASD / Ok tuşları: hareket · Telefonda ekrana dokunup sürükle · Amaç: yeşil tahliye alanına ulaş ve zombilerden uzak dur.</div>
+<div id="overlay"><div id="panel"><h1>SON TAHLİYE</h1><p>Yıkılmış şehirde güvenli tahliye alanını bul. Enkazların çevresinden dolaş ve yaklaşan zombilerden uzak dur.</p><p><b>Kontroller:</b> WASD veya ok tuşları. Telefonda oyuncunun çevresine dokunup sürükleyerek hareket et.</p><button id="start">Oyuna Başla</button><p class="muted">Bu, yeni deponun açılış dosyası için hazırlanmış bağımsız, silahsız kaçış oyunudur.</p></div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'),startBtn=document.getElementById('start'),statusEl=document.getElementById('status'),objectiveEl=document.getElementById('objective');
+let w=0,h=0,scale=1,playing=false,won=false,losses=0,last=0,keys={},pointer=null,world={width:1800,height:1200},cam={x:0,y:0};
+const player={x:110,y:110,r:13,speed:235};
+const exit={x:1650,y:1060,r:42};
+const buildings=[];
+const zombies=[];
+function rng(a,b){return a+Math.random()*(b-a)}
+function resize(){const dpr=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;canvas.width=Math.floor(w*dpr);canvas.height=Math.floor(h*dpr);canvas.style.width=w+'px';canvas.style.height=h+'px';scale=dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+// Sabit harabe yerleşimi: geçitler oyuncu ve zombiler için açık bırakılır.
+[
+[280,150,210,150],[620,120,170,250],[970,150,260,145],[1370,130,190,220],
+[120,430,190,210],[440,430,260,140],[830,420,190,240],[1190,440,250,150],[1530,470,160,230],
+[250,790,260,160],[650,770,170,240],[1010,790,230,150],[1370,820,230,170]
+].forEach(([x,y,bw,bh])=>buildings.push({x,y,w:bw,h:bh,seed:Math.random()*10}));
+for(let i=0;i<24;i++){
+ let x,y,tries=0;do{x=rng(260,1600);y=rng(180,1030);tries++}while(tries<80&&(Math.hypot(x-player.x,y-player.y)<260||Math.hypot(x-exit.x,y-exit.y)<180||buildings.some(b=>x>b.x-20&&x<b.x+b.w+20&&y>b.y-20&&y<b.y+b.h+20)));
+ zombies.push({x,y,r:12,speed:rng(55,83),phase:rng(0,6.28),stun:0});
+}
+function circleRectHit(x,y,r,b){const nx=Math.max(b.x,Math.min(x,b.x+b.w)),ny=Math.max(b.y,Math.min(y,b.y+b.h));return (x-nx)**2+(y-ny)**2<r*r}
+function blocked(x,y,r){if(x<r||y<r||x>world.width-r||y>world.height-r)return true;return buildings.some(b=>circleRectHit(x,y,r,b))}
+function moveEntity(e,dx,dy){let nx=e.x+dx;if(!blocked(nx,e.y,e.r))e.x=nx;let ny=e.y+dy;if(!blocked(e.x,ny,e.r))e.y=ny}
+function lineOfSight(ax,ay,bx,by){const d=Math.hypot(bx-ax,by-ay),steps=Math.ceil(d/18);for(let i=1;i<steps;i++){const t=i/steps,x=ax+(bx-ax)*t,y=ay+(by-ay)*t;if(buildings.some(b=>x>b.x&&x<b.x+b.w&&y>b.y&&y<b.y+b.h))return false}return true}
+function update(dt){let dx=0,dy=0;if(keys.arrowleft||keys.a)dx--;if(keys.arrowright||keys.d)dx++;if(keys.arrowup||keys.w)dy--;if(keys.arrowdown||keys.s)dy++;if(pointer){const px=pointer.x-w/2,py=pointer.y-h/2,len=Math.hypot(px,py);if(len>12){dx=px/len;dy=py/len}}const len=Math.hypot(dx,dy)||1;if(dx||dy)moveEntity(player,dx/len*player.speed*dt,dy/len*player.speed*dt);
+ for(const z of zombies){let tx=player.x-z.x,ty=player.y-z.y,d=Math.hypot(tx,ty)||1;if(d<570&&lineOfSight(z.x,z.y,player.x,player.y)){let ax=tx/d,ay=ty/d; // Yakındaki enkazı görünce açık yöne hafifçe sap.
+  const aheadX=z.x+ax*30,aheadY=z.y+ay*30;if(blocked(aheadX,aheadY,z.r)){const side={x:-ay,y:ax};if(!blocked(z.x+side.x*32,z.y+side.y*32,z.r)){ax=side.x;ay=side.y}else{ax=-side.x;ay=-side.y}}
+  moveEntity(z,ax*z.speed*dt,ay*z.speed*dt);
+ }}
+ const near=zombies.some(z=>Math.hypot(z.x-player.x,z.y-player.y)<26);if(near){losses++;statusEl.textContent=`Yakalanma: ${losses} / 3`;player.x=110;player.y=110;zombies.forEach((z,i)=>{z.x=700+(i%6)*165;z.y=170+Math.floor(i/6)*210});if(losses>=3)finish(false)}
+ if(Math.hypot(exit.x-player.x,exit.y-player.y)<exit.r+player.r)finish(true);
+ cam.x=Math.max(0,Math.min(world.width-w,player.x-w/2));cam.y=Math.max(0,Math.min(world.height-h,player.y-h/2));
+}
+function finish(success){playing=false;won=success;overlay.style.display='grid';document.querySelector('#panel h1').textContent=success?'TAHLİYE BAŞARILI':'YENİDEN DENE';document.querySelector('#panel p').textContent=success?'Güvenli bölgeye ulaştın. Şehri geride bıraktın.':'Zombiler seni yakaladı. Tekrar deneyebilirsin.';startBtn.textContent='Tekrar Oyna'}
+function draw(){ctx.clearRect(0,0,w,h);ctx.save();ctx.translate(-cam.x,-cam.y);
+ ctx.fillStyle='#29343a';ctx.fillRect(0,0,world.width,world.height);
+ // Yol ağı ve çatlak asfalt dokusu
+ ctx.strokeStyle='#677078';ctx.lineWidth=90;ctx.beginPath();ctx.moveTo(0,330);ctx.lineTo(1800,330);ctx.moveTo(0,690);ctx.lineTo(1800,690);ctx.moveTo(560,0);ctx.lineTo(560,1200);ctx.moveTo(1120,0);ctx.lineTo(1120,1200);ctx.stroke();
+ ctx.strokeStyle='#b9a982';ctx.lineWidth=3;ctx.setLineDash([25,25]);ctx.beginPath();ctx.moveTo(0,330);ctx.lineTo(1800,330);ctx.moveTo(0,690);ctx.lineTo(1800,690);ctx.stroke();ctx.setLineDash([]);
+ // Enkazlar ve yıkılmış binalar
+ for(const b of buildings){ctx.fillStyle='#4b4a45';ctx.fillRect(b.x,b.y,b.w,b.h);ctx.fillStyle='#777064';ctx.fillRect(b.x+8,b.y+8,b.w-16,b.h-16);ctx.fillStyle='#34383a';for(let i=0;i<7;i++){const rx=b.x+12+((i*53+b.seed*37)%(b.w-28)),ry=b.y+12+((i*41+b.seed*23)%(b.h-28));ctx.beginPath();ctx.moveTo(rx,ry);ctx.lineTo(rx+25,ry+6);ctx.lineTo(rx+11,ry+26);ctx.closePath();ctx.fill()}ctx.fillStyle='#24292b';ctx.fillRect(b.x+b.w*.35,b.y+b.h*.25,b.w*.3,b.h*.22);}
+ // Küçük moloz yığınları
+ for(let i=0;i<42;i++){let x=(i*137+73)%world.width,y=(i*193+41)%world.height;if(buildings.some(b=>x>b.x&&x<b.x+b.w&&y>b.y&&y<b.y+b.h))continue;ctx.fillStyle=i%2?'#918778':'#67635b';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+15,y+4);ctx.lineTo(x+7,y+14);ctx.closePath();ctx.fill()}
+ // Tahliye noktası
+ ctx.fillStyle='#123d2c';ctx.beginPath();ctx.arc(exit.x,exit.y,exit.r+9,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#5df0a0';ctx.lineWidth=5;ctx.beginPath();ctx.arc(exit.x,exit.y,exit.r,0,Math.PI*2);ctx.stroke();ctx.fillStyle='#baffd5';ctx.font='bold 18px system-ui';ctx.textAlign='center';ctx.fillText('TAHLİYE',exit.x,exit.y+6);
+ // Zombiler: uzaktan görülebilen, silahsız kaçış tehdidi
+ for(const z of zombies){ctx.fillStyle='#9cae83';ctx.beginPath();ctx.arc(z.x,z.y,z.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#302f29';ctx.beginPath();ctx.arc(z.x-4,z.y-2,2,0,Math.PI*2);ctx.arc(z.x+4,z.y-2,2,0,Math.PI*2);ctx.fill()}
+ // Oyuncu
+ ctx.fillStyle='#65c8ff';ctx.beginPath();ctx.arc(player.x,player.y,player.r,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#e5f7ff';ctx.lineWidth=3;ctx.stroke();ctx.restore();
+}
+function frame(t){if(!playing)return;let dt=Math.min(.035,(t-last)/1000||0);last=t;update(dt);draw();if(playing)requestAnimationFrame(frame)}
+function begin(){losses=0;statusEl.textContent='Yakalanma: 0 / 3';objectiveEl.textContent='Görev: Yeşil tahliye alanına ulaş';player.x=110;player.y=110;zombies.forEach((z,i)=>{z.x=700+(i%6)*165;z.y=170+Math.floor(i/6)*210});overlay.style.display='none';playing=true;last=performance.now();requestAnimationFrame(frame)}
+startBtn.addEventListener('click',begin);addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault()});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);canvas.addEventListener('pointerdown',e=>{pointer={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId)});canvas.addEventListener('pointermove',e=>{if(pointer)pointer={x:e.clientX,y:e.clientY}});canvas.addEventListener('pointerup',()=>pointer=null);canvas.addEventListener('pointercancel',()=>pointer=null);
+draw();
+})();
+</script>
+</body>
+</html>
